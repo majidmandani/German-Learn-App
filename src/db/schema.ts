@@ -257,11 +257,47 @@ export const exerciseHistory = sqliteTable(
     score: real("score"),
     attemptAt: integer("attempt_at", { mode: "timestamp_ms" }).notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    /** Grammar-specific extensions (migration 9). */
+    exerciseId: text("exercise_id").references(() => grammarExercises.id, {
+      onDelete: "set null",
+    }),
+    topicId: text("topic_id"),
+    /** Sentence-pattern practice (migration 11). */
+    patternId: text("pattern_id"),
+    exerciseRef: text("exercise_ref"),
+    hintsUsed: integer("hints_used").notNull().default(0),
+    difficulty: integer("difficulty"),
+    repeatedMistake: integer("repeated_mistake", { mode: "boolean" })
+      .notNull()
+      .default(false),
   },
   (table) => [
     index("idx_exercise_attempt").on(table.attemptAt),
     index("idx_exercise_module").on(table.module, table.attemptAt),
+    index("idx_exercise_history_topic").on(table.topicId, table.attemptAt),
+    index("idx_exercise_history_pattern").on(table.patternId, table.attemptAt),
   ],
+);
+
+/** Mastery counters for one sentence pattern. */
+export const patternMastery = sqliteTable(
+  "pattern_mastery",
+  {
+    patternId: text("pattern_id")
+      .primaryKey()
+      .references(() => sentencePatterns.id, { onDelete: "cascade" }),
+    exercisesTotal: integer("exercises_total").notNull().default(0),
+    attempts: integer("attempts").notNull().default(0),
+    correct: integer("correct").notNull().default(0),
+    incorrect: integer("incorrect").notNull().default(0),
+    repeatedMistakes: integer("repeated_mistakes").notNull().default(0),
+    accuracy: real("accuracy").notNull().default(0),
+    status: text("status").notNull().default("not_started"),
+    practicedAt: integer("practiced_at", { mode: "timestamp_ms" }),
+    masteredAt: integer("mastered_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("idx_pattern_mastery_status").on(table.status)],
 );
 
 /* ------------------------------------------------------- dictionary */
@@ -354,6 +390,173 @@ export const reviewLogs = sqliteTable(
   (table) => [
     index("idx_review_logs_at").on(table.reviewedAt),
     index("idx_review_logs_vocab").on(table.vocabularyId, table.reviewedAt),
+  ],
+);
+
+/* ----------------------------------------------------------- grammar exercises */
+
+/** Verified exercise content — separate from how answers are evaluated. */
+export const grammarExercises = sqliteTable(
+  "grammar_exercises",
+  {
+    id: text("id").primaryKey(),
+    topicId: text("topic_id")
+      .notNull()
+      .references(() => grammarTopics.id, { onDelete: "cascade" }),
+    exerciseType: text("exercise_type").notNull(),
+    difficulty: integer("difficulty").notNull().default(1),
+    instruction: text("instruction").notNull(),
+    context: text("context"),
+    prompt: text("prompt").notNull(),
+    promptLanguage: text("prompt_language").notNull().default("de"),
+    optionsJson: text("options_json"),
+    answerKeyJson: text("answer_key_json").notNull(),
+    explanation: text("explanation"),
+    hintsJson: text("hints_json"),
+    sourceId: text("source_id").references(() => grammarSources.id, {
+      onDelete: "set null",
+    }),
+    sourceRef: text("source_ref"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_grammar_exercises_topic").on(table.topicId, table.sortOrder),
+    index("idx_grammar_exercises_type").on(table.exerciseType),
+  ],
+);
+
+/** Derived mastery counters for one grammar topic. */
+export const grammarMastery = sqliteTable("grammar_mastery", {
+  topicId: text("topic_id")
+    .primaryKey()
+    .references(() => grammarTopics.id, { onDelete: "cascade" }),
+  exercisesTotal: integer("exercises_total").notNull().default(0),
+  exercisesAttempted: integer("exercises_attempted").notNull().default(0),
+  exercisesCorrect: integer("exercises_correct").notNull().default(0),
+  attempts: integer("attempts").notNull().default(0),
+  correct: integer("correct").notNull().default(0),
+  incorrect: integer("incorrect").notNull().default(0),
+  hintsUsed: integer("hints_used").notNull().default(0),
+  accuracy: real("accuracy").notNull().default(0),
+  status: text("status").notNull().default("not_started"),
+  masteredAt: integer("mastered_at", { mode: "timestamp_ms" }),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/* ---------------------------------------------------- sentence patterns */
+
+export const patternSources = sqliteTable("pattern_sources", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  url: text("url"),
+  license: text("license").notNull(),
+  licenseUrl: text("license_url"),
+  attribution: text("attribution").notNull(),
+  retrievedAt: integer("retrieved_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const patternCategories = sqliteTable(
+  "pattern_categories",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    description: text("description"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    defaultCefr: text("default_cefr"),
+  },
+  (table) => [index("idx_pattern_categories_sort").on(table.sortOrder)],
+);
+
+export const sentencePatterns = sqliteTable(
+  "sentence_patterns",
+  {
+    id: text("id").primaryKey(),
+    categoryId: text("category_id")
+      .notNull()
+      .references(() => patternCategories.id, { onDelete: "cascade" }),
+    cefrLevel: text("cefr_level"),
+    levelSource: text("level_source").notNull().default("curriculum_default"),
+    title: text("title").notNull(),
+    purpose: text("purpose"),
+    contextOfUse: text("context_of_use"),
+    germanTemplate: text("german_template").notNull(),
+    englishExplanation: text("english_explanation"),
+    register: text("register"),
+    slotsJson: text("slots_json"),
+    variantsJson: text("variants_json"),
+    mistakesJson: text("mistakes_json"),
+    audioJson: text("audio_json"),
+    sourceId: text("source_id").references(() => patternSources.id, {
+      onDelete: "set null",
+    }),
+    sourceRef: text("source_ref"),
+    verification: text("verification").notNull().default("source_verified"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_sentence_patterns_category").on(table.categoryId, table.sortOrder),
+    index("idx_sentence_patterns_cefr").on(table.cefrLevel),
+    index("idx_sentence_patterns_verify").on(table.verification),
+  ],
+);
+
+export const patternExamples = sqliteTable(
+  "pattern_examples",
+  {
+    id: text("id").primaryKey(),
+    patternId: text("pattern_id")
+      .notNull()
+      .references(() => sentencePatterns.id, { onDelete: "cascade" }),
+    german: text("german").notNull(),
+    english: text("english"),
+    position: integer("position").notNull().default(0),
+    sourceId: text("source_id").references(() => patternSources.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [index("idx_pattern_examples_pattern").on(table.patternId, table.position)],
+);
+
+export const patternRelations = sqliteTable(
+  "pattern_relations",
+  {
+    id: text("id").primaryKey(),
+    patternId: text("pattern_id")
+      .notNull()
+      .references(() => sentencePatterns.id, { onDelete: "cascade" }),
+    relationType: text("relation_type").notNull(),
+    targetPatternId: text("target_pattern_id")
+      .notNull()
+      .references(() => sentencePatterns.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    uniqueIndex("ux_pattern_relations").on(
+      table.patternId,
+      table.relationType,
+      table.targetPatternId,
+    ),
+    index("idx_pattern_relations_target").on(table.targetPatternId),
+  ],
+);
+
+/** Sentence patterns ↔ grammar topics (existing grammar curriculum). */
+export const patternGrammarLinks = sqliteTable(
+  "pattern_grammar_links",
+  {
+    id: text("id").primaryKey(),
+    patternId: text("pattern_id")
+      .notNull()
+      .references(() => sentencePatterns.id, { onDelete: "cascade" }),
+    topicSlug: text("topic_slug").notNull(),
+    note: text("note"),
+  },
+  (table) => [
+    uniqueIndex("ux_pattern_grammar_links").on(table.patternId, table.topicSlug),
+    index("idx_pattern_grammar_topic").on(table.topicSlug),
   ],
 );
 
@@ -732,6 +935,15 @@ export const schema = {
   grammarMistakes,
   grammarTopicRelations,
   grammarTopicLinks,
+  grammarExercises,
+  grammarMastery,
+  patternSources,
+  patternCategories,
+  sentencePatterns,
+  patternExamples,
+  patternRelations,
+  patternGrammarLinks,
+  patternMastery,
   dictionarySources,
   dictionaryEntries,
   dictionarySenses,

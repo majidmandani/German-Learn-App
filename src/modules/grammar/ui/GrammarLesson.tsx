@@ -17,6 +17,15 @@ import type {
   GrammarLesson as GrammarLessonPayload,
   GrammarProgressStatus,
 } from "@/grammar/grammarTypes";
+import type { TopicMastery } from "@/grammar/exercises";
+import { ExerciseRunner } from "./ExerciseRunner";
+
+const MASTERY_LABEL: Record<TopicMastery["status"], string> = {
+  not_started: "Not started",
+  learning: "In progress",
+  review: "Needs review",
+  mastered: "Mastered",
+};
 
 const PROGRESS_OPTIONS = [
   { value: "not_started", label: "Not started" },
@@ -72,6 +81,24 @@ function SentenceStructure({ diagram }: { diagram: SentenceDiagram }) {
   );
 }
 
+function TargetIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="size-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
 function Section({
   title,
   children,
@@ -110,21 +137,38 @@ export function GrammarLesson({
   const [error, setError] = useState<string | null>(null);
   const [progressError, setProgressError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [exerciseCount, setExerciseCount] = useState(0);
+  const [mastery, setMastery] = useState<TopicMastery | null>(null);
+  const [showExercises, setShowExercises] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/grammar/topic?slug=${encodeURIComponent(slug)}`);
-      if (response.status === 404) {
+      const [lessonResponse, exerciseResponse] = await Promise.all([
+        fetch(`/api/grammar/topic?slug=${encodeURIComponent(slug)}`),
+        fetch(`/api/grammar/exercises?topic=${encodeURIComponent(slug)}`),
+      ]);
+
+      if (lessonResponse.status === 404) {
         setError("This topic could not be found.");
         setLesson(null);
         return;
       }
-      if (!response.ok) throw new Error("lesson failed");
-      const data = (await response.json()) as { lesson: GrammarLessonPayload };
+      if (!lessonResponse.ok) throw new Error("lesson failed");
+
+      const data = (await lessonResponse.json()) as { lesson: GrammarLessonPayload };
       setLesson(data.lesson);
       setStatus(data.lesson.topic.progress);
+
+      if (exerciseResponse.ok) {
+        const exerciseData = (await exerciseResponse.json()) as {
+          exercises: unknown[];
+          mastery: TopicMastery | null;
+        };
+        setExerciseCount(exerciseData.exercises.length);
+        setMastery(exerciseData.mastery);
+      }
     } catch {
       setError("The lesson could not be loaded. Please try again.");
       setLesson(null);
@@ -403,6 +447,64 @@ export function GrammarLesson({
           </p>
         </Section>
       ) : null}
+
+      {/* ---------------------------------------------------------- exercises */}
+      <Section
+        title="Exercises"
+        hint={
+          exerciseCount > 0
+            ? `${exerciseCount} exercise${exerciseCount === 1 ? "" : "s"} available`
+            : "None available yet"
+        }
+      >
+        {showExercises ? (
+          <ExerciseRunner
+            topicId={topic.slug}
+            onClose={() => setShowExercises(false)}
+            onCompleted={() => {
+              void load();
+              onProgressChanged();
+            }}
+          />
+        ) : exerciseCount === 0 ? (
+          <EmptyState
+            compact
+            title="No exercises for this topic yet"
+            description="Exercises are derived from licensed example sentences attached to the topic. None exist in the source dataset, so none are shown."
+          />
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              onClick={() => setShowExercises(true)}
+              iconLeft={<TargetIcon />}
+            >
+              {mastery && mastery.attempts > 0 ? "Resume exercises" : "Start exercises"}
+            </Button>
+            {mastery ? (
+              <>
+                <Badge
+                  tone={
+                    mastery.status === "mastered"
+                      ? "success"
+                      : mastery.status === "review"
+                        ? "warning"
+                        : mastery.status === "learning"
+                          ? "accent"
+                          : "neutral"
+                  }
+                >
+                  {MASTERY_LABEL[mastery.status]}
+                </Badge>
+                <span className="text-meta text-ink-muted">
+                  {mastery.correct}/{mastery.attempts} correct ·{" "}
+                  {Math.round(mastery.accuracy * 100)}% accuracy ·{" "}
+                  {mastery.exercisesCorrect}/{mastery.exercisesTotal} exercises
+                </span>
+              </>
+            ) : null}
+          </div>
+        )}
+      </Section>
 
       {/* ----------------------------------------------------- related topics */}
       {prerequisites.length > 0 || related.length > 0 ? (

@@ -18,8 +18,47 @@ import type {
   GrammarCategoryView,
   GrammarLevelView,
   GrammarProgressStatus,
+  GrammarStats,
   GrammarTopicSummary,
 } from "@/grammar/grammarTypes";
+
+function StatsStrip({ stats }: { stats: GrammarStats | null }) {
+  if (!stats) return null;
+  const tiles: Array<{ label: string; value: string; tone?: string }> = [
+    { label: "Exercises completed", value: String(stats.exercisesCompleted) },
+    {
+      label: "Accuracy",
+      value: stats.accuracy === null ? "—" : `${Math.round(stats.accuracy * 100)}%`,
+      tone: stats.accuracy !== null && stats.accuracy < 0.6 ? "text-warning" : undefined,
+    },
+    { label: "Not started", value: String(stats.topicsNotStarted) },
+    { label: "In progress", value: String(stats.topicsInProgress) },
+    {
+      label: "Mastered",
+      value: String(stats.topicsMastered),
+      tone: "text-success",
+    },
+    {
+      label: "Needs review",
+      value: String(stats.topicsNeedingReview),
+      tone: stats.topicsNeedingReview > 0 ? "text-warning" : undefined,
+    },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      {tiles.map((tile) => (
+        <div
+          key={tile.label}
+          className="rounded-lg border border-line bg-panel px-3 py-2.5"
+        >
+          <p className={cn("text-title tabular-nums text-ink", tile.tone)}>{tile.value}</p>
+          <p className="mt-0.5 text-[0.6875rem] leading-4 text-ink-muted">{tile.label}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
 import { GrammarLesson } from "./GrammarLesson";
 
 interface GrammarListResponse {
@@ -100,6 +139,7 @@ export function GrammarPage() {
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<GrammarStats | null>(null);
 
   const searching = debouncedQuery.trim().length > 0;
 
@@ -107,6 +147,15 @@ export function GrammarPage() {
     const timer = setTimeout(() => setDebouncedQuery(query), 250);
     return () => clearTimeout(timer);
   }, [query]);
+
+  // Deep link from a sentence pattern: /grammar?topic=<slug>
+  useEffect(() => {
+    const topic = new URLSearchParams(window.location.search).get("topic");
+    if (topic) {
+      setSelectedSlug(topic);
+      window.scrollTo({ top: 0 });
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -120,12 +169,20 @@ export function GrammarPage() {
       }
       if (searching) params.set("q", debouncedQuery.trim());
 
-      const response = await fetch(`/api/grammar?${params.toString()}`);
+      const [response, statsResponse] = await Promise.all([
+        fetch(`/api/grammar?${params.toString()}`),
+        fetch("/api/grammar/exercises"),
+      ]);
       if (!response.ok) throw new Error("grammar failed");
       const data = (await response.json()) as GrammarListResponse;
       setLevels(data.levels);
       setCategories(data.categories);
       setTopics(data.topics);
+
+      if (statsResponse.ok) {
+        const statsData = (await statsResponse.json()) as { stats: GrammarStats };
+        setStats(statsData.stats);
+      }
     } catch {
       setError("Grammar content could not be loaded. Please try again.");
       setTopics([]);
@@ -171,6 +228,8 @@ export function GrammarPage() {
         description="Browse German grammar from A1 to C2 by level and category, or search for a rule you already know by its German or English name."
         meta={<Badge tone="neutral">Module 5</Badge>}
       />
+
+      <StatsStrip stats={stats} />
 
       <div className="flex flex-col gap-4">
         <div className="relative max-w-xl">

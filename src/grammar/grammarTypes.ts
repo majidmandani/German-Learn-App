@@ -94,3 +94,15 @@ export interface GrammarLesson {
 export interface GrammarSearchResult extends GrammarTopicSummary {
   matchedBy: "name" | "german" | "description" | "explanation";
 }
+
+/** Aggregate exercise/mastery statistics for the module page. */
+export interface GrammarStats {
+  exercisesCompleted: number;
+  /** Overall accuracy across all recorded attempts; null when none exist. */
+  accuracy: number | null;
+  topicsNotStarted: number;
+  topicsInProgress: number;
+  topicsMastered: number;
+  topicsNeedingReview: number;
+  totalTopics: number;
+}

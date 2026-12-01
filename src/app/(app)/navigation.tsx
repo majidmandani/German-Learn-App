@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Library,
   Mic,
+  PenLine,
   Settings,
 } from "lucide-react";
 
@@ -74,6 +75,13 @@ export const MODULE_NAV: NavItem[] = [
     label: "Grammar & Sentence Structure",
     icon: BookOpen,
     description: "Understand German grammar and build natural sentences.",
+  },
+  {
+    id: "patterns",
+    href: "/patterns",
+    label: "Sentence Patterns",
+    icon: PenLine,
+    description: "Practical patterns for real conversations.",
   },
 ];
 
