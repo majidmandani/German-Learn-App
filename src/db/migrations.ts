@@ -783,6 +783,147 @@ export const migrations: Migration[] = [
         ON pattern_mastery(status);
     `,
   },
+  {
+    version: 12,
+    name: "learning_sessions",
+    sql: `
+      -- One row per learning session (Writing & Listening sections now, other
+      -- modules later). The feedback_json and evaluation columns stay empty
+      -- until a real evaluator exists — nothing is scored artificially.
+      CREATE TABLE IF NOT EXISTS learning_sessions (
+        id                TEXT PRIMARY KEY,
+        section           TEXT NOT NULL,
+        cefr_level        TEXT NOT NULL,
+        status            TEXT NOT NULL DEFAULT 'not_started',
+        started_at        INTEGER NOT NULL,
+        completed_at      INTEGER,
+        updated_at        INTEGER NOT NULL,
+        item_count        INTEGER NOT NULL DEFAULT 0,
+        completed_count   INTEGER NOT NULL DEFAULT 0,
+        correct_count     INTEGER NOT NULL DEFAULT 0,
+        score             REAL,
+        duration_seconds  INTEGER NOT NULL DEFAULT 0,
+        config_json       TEXT,
+        feedback_json     TEXT,
+        source_ref        TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_learning_sessions_section
+        ON learning_sessions(section, started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_learning_sessions_status
+        ON learning_sessions(status);
+
+      -- Per-item submissions inside a session (text answers, transcripts,
+      -- responses). Future AI/speech results land in evaluation + feedback_json.
+      CREATE TABLE IF NOT EXISTS session_submissions (
+        id            TEXT PRIMARY KEY,
+        session_id    TEXT NOT NULL REFERENCES learning_sessions(id) ON DELETE CASCADE,
+        position      INTEGER NOT NULL DEFAULT 0,
+        prompt        TEXT,
+        submission    TEXT,
+        expected      TEXT,
+        evaluation    TEXT NOT NULL DEFAULT 'not_evaluated',
+        score         REAL,
+        feedback_json TEXT,
+        hints_used    INTEGER NOT NULL DEFAULT 0,
+        duration_ms   INTEGER,
+        created_at    INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_session_submissions_session
+        ON session_submissions(session_id, position);
+    `,
+  },
+  {
+    version: 13,
+    name: "story_writing",
+    sql: `
+      -- A writing exercise: either a predefined template or a user-authored
+      -- brief. Content only — how it is evaluated lives elsewhere.
+      CREATE TABLE IF NOT EXISTS writing_exercises (
+        id                TEXT PRIMARY KEY,
+        cefr_level        TEXT NOT NULL,
+        topic             TEXT NOT NULL,
+        task_type         TEXT NOT NULL,
+        grammar_focus     TEXT,
+        target_vocabulary TEXT,
+        min_words         INTEGER,
+        max_words         INTEGER,
+        instructions      TEXT,
+        template_key      TEXT,
+        source            TEXT NOT NULL DEFAULT 'template',
+        created_at        INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_writing_exercises_level
+        ON writing_exercises(cefr_level);
+
+      -- One submission: the learner's text plus (when available) the AI
+      -- evaluation. Everything is preserved even if evaluation fails.
+      CREATE TABLE IF NOT EXISTS writing_submissions (
+        id               TEXT PRIMARY KEY,
+        exercise_id      TEXT NOT NULL REFERENCES writing_exercises(id) ON DELETE CASCADE,
+        session_id       TEXT REFERENCES learning_sessions(id) ON DELETE SET NULL,
+        original_text    TEXT NOT NULL,
+        word_count       INTEGER NOT NULL DEFAULT 0,
+        char_count       INTEGER NOT NULL DEFAULT 0,
+        status           TEXT NOT NULL DEFAULT 'draft',
+        submitted_at     INTEGER,
+        evaluated_at     INTEGER,
+        provider         TEXT,
+        model            TEXT,
+        overall_score    REAL,
+        categories_json  TEXT,
+        summary_json     TEXT,
+        lessons_json     TEXT,
+        corrections_json TEXT,
+        corrected_text   TEXT,
+        error            TEXT,
+        created_at       INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_writing_submissions_exercise
+        ON writing_submissions(exercise_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_writing_submissions_status
+        ON writing_submissions(status);
+      CREATE INDEX IF NOT EXISTS idx_writing_submissions_submitted
+        ON writing_submissions(submitted_at DESC);
+    `,
+  },
+  {
+    version: 14,
+    name: "audio_dictation",
+    sql: `
+      -- One row per dictation exercise instance. The exercise_ref column is
+      -- derived deterministically from the dictionary entry, so the replay
+      -- counter survives restarts and cannot be reset by restarting a session.
+      CREATE TABLE IF NOT EXISTS dictation_attempts (
+        id                     TEXT PRIMARY KEY,
+        exercise_ref           TEXT NOT NULL UNIQUE,
+        entry_id               TEXT NOT NULL,
+        cefr_level             TEXT NOT NULL,
+        difficulty             INTEGER NOT NULL DEFAULT 1,
+        play_count             INTEGER NOT NULL DEFAULT 0,
+        status                 TEXT NOT NULL DEFAULT 'in_progress',
+        submission             TEXT,
+        accuracy               REAL,
+        spelling_accuracy      REAL,
+        punctuation_accuracy   REAL,
+        capitalization_accuracy REAL,
+        word_count             INTEGER,
+        differences_json       TEXT,
+        feedback_json          TEXT,
+        corrected_text         TEXT,
+        error                  TEXT,
+        started_at             INTEGER NOT NULL,
+        submitted_at           INTEGER,
+        updated_at             INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_dictation_attempts_status
+        ON dictation_attempts(status);
+      CREATE INDEX IF NOT EXISTS idx_dictation_attempts_started
+        ON dictation_attempts(started_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_dictation_attempts_entry
+        ON dictation_attempts(entry_id);
+    `,
+  },
 ];
 
 export interface MigrationLog {
