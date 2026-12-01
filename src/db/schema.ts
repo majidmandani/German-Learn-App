@@ -444,6 +444,154 @@ export const grammarMastery = sqliteTable("grammar_mastery", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+/* -------------------------------------------------- learning sessions */
+
+/** One learning session (Writing & Listening sections, extensible). */
+export const learningSessions = sqliteTable(
+  "learning_sessions",
+  {
+    id: text("id").primaryKey(),
+    section: text("section").notNull(),
+    cefrLevel: text("cefr_level").notNull(),
+    status: text("status").notNull().default("not_started"),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    completedAt: integer("completed_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+    itemCount: integer("item_count").notNull().default(0),
+    completedCount: integer("completed_count").notNull().default(0),
+    correctCount: integer("correct_count").notNull().default(0),
+    score: real("score"),
+    durationSeconds: integer("duration_seconds").notNull().default(0),
+    configJson: text("config_json"),
+    feedbackJson: text("feedback_json"),
+    sourceRef: text("source_ref"),
+  },
+  (table) => [
+    index("idx_learning_sessions_section").on(table.section, table.startedAt),
+    index("idx_learning_sessions_status").on(table.status),
+  ],
+);
+
+/** A single answer inside a session. */
+export const sessionSubmissions = sqliteTable(
+  "session_submissions",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => learningSessions.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    prompt: text("prompt"),
+    submission: text("submission"),
+    expected: text("expected"),
+    evaluation: text("evaluation").notNull().default("not_evaluated"),
+    score: real("score"),
+    feedbackJson: text("feedback_json"),
+    hintsUsed: integer("hints_used").notNull().default(0),
+    durationMs: integer("duration_ms"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_session_submissions_session").on(table.sessionId, table.position),
+  ],
+);
+
+/* --------------------------------------------------- story writing */
+
+/** A writing exercise brief (template or user-authored). */
+export const writingExercises = sqliteTable(
+  "writing_exercises",
+  {
+    id: text("id").primaryKey(),
+    cefrLevel: text("cefr_level").notNull(),
+    topic: text("topic").notNull(),
+    taskType: text("task_type").notNull(),
+    grammarFocus: text("grammar_focus"),
+    targetVocabulary: text("target_vocabulary"),
+    minWords: integer("min_words"),
+    maxWords: integer("max_words"),
+    instructions: text("instructions"),
+    templateKey: text("template_key"),
+    source: text("source").notNull().default("template"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("idx_writing_exercises_level").on(table.cefrLevel)],
+);
+
+/** The learner's text plus its evaluation, preserved even on failure. */
+export const writingSubmissions = sqliteTable(
+  "writing_submissions",
+  {
+    id: text("id").primaryKey(),
+    exerciseId: text("exercise_id")
+      .notNull()
+      .references(() => writingExercises.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").references(() => learningSessions.id, {
+      onDelete: "set null",
+    }),
+    originalText: text("original_text").notNull(),
+    wordCount: integer("word_count").notNull().default(0),
+    charCount: integer("char_count").notNull().default(0),
+    status: text("status").notNull().default("draft"),
+    submittedAt: integer("submitted_at", { mode: "timestamp_ms" }),
+    evaluatedAt: integer("evaluated_at", { mode: "timestamp_ms" }),
+    provider: text("provider"),
+    model: text("model"),
+    overallScore: real("overall_score"),
+    categoriesJson: text("categories_json"),
+    summaryJson: text("summary_json"),
+    lessonsJson: text("lessons_json"),
+    correctionsJson: text("corrections_json"),
+    correctedText: text("corrected_text"),
+    error: text("error"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_writing_submissions_exercise").on(table.exerciseId, table.createdAt),
+    index("idx_writing_submissions_status").on(table.status),
+    index("idx_writing_submissions_submitted").on(table.submittedAt),
+  ],
+);
+
+/* --------------------------------------------------- audio dictation */
+
+/**
+ * A dictation exercise instance. `exerciseRef` is deterministic
+ * (`dict-<dictionary entry id>`), so the two-playback limit is stored once and
+ * cannot be reset by restarting the session.
+ */
+export const dictationAttempts = sqliteTable(
+  "dictation_attempts",
+  {
+    id: text("id").primaryKey(),
+    exerciseRef: text("exercise_ref").notNull().unique(),
+    entryId: text("entry_id").notNull(),
+    cefrLevel: text("cefr_level").notNull(),
+    difficulty: integer("difficulty").notNull().default(1),
+    playCount: integer("play_count").notNull().default(0),
+    status: text("status").notNull().default("in_progress"),
+    submission: text("submission"),
+    accuracy: real("accuracy"),
+    spellingAccuracy: real("spelling_accuracy"),
+    punctuationAccuracy: real("punctuation_accuracy"),
+    capitalizationAccuracy: real("capitalization_accuracy"),
+    wordCount: integer("word_count"),
+    differencesJson: text("differences_json"),
+    feedbackJson: text("feedback_json"),
+    correctedText: text("corrected_text"),
+    error: text("error"),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    submittedAt: integer("submitted_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_dictation_attempts_status").on(table.status),
+    index("idx_dictation_attempts_started").on(table.startedAt),
+    index("idx_dictation_attempts_entry").on(table.entryId),
+  ],
+);
+
 /* ---------------------------------------------------- sentence patterns */
 
 export const patternSources = sqliteTable("pattern_sources", {
@@ -944,6 +1092,11 @@ export const schema = {
   patternRelations,
   patternGrammarLinks,
   patternMastery,
+  learningSessions,
+  sessionSubmissions,
+  writingExercises,
+  writingSubmissions,
+  dictationAttempts,
   dictionarySources,
   dictionaryEntries,
   dictionarySenses,
