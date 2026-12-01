@@ -604,6 +604,185 @@ export const migrations: Migration[] = [
       ALTER TABLE grammar_topics ADD COLUMN german_terms TEXT;
     `,
   },
+  {
+    version: 9,
+    name: "grammar_exercises",
+    sql: `
+      -- Exercise content. Kept separate from evaluation logic: the row stores
+      -- the verified prompt, its accepted answers and the source it came from.
+      CREATE TABLE IF NOT EXISTS grammar_exercises (
+        id               TEXT PRIMARY KEY,
+        topic_id         TEXT NOT NULL REFERENCES grammar_topics(id) ON DELETE CASCADE,
+        exercise_type    TEXT NOT NULL,
+        difficulty       INTEGER NOT NULL DEFAULT 1,
+        instruction      TEXT NOT NULL,
+        context          TEXT,
+        prompt           TEXT NOT NULL,
+        prompt_language  TEXT NOT NULL DEFAULT 'de',
+        options_json     TEXT,
+        answer_key_json  TEXT NOT NULL,
+        explanation      TEXT,
+        hints_json       TEXT,
+        source_id        TEXT REFERENCES grammar_sources(id) ON DELETE SET NULL,
+        source_ref       TEXT,
+        sort_order       INTEGER NOT NULL DEFAULT 0,
+        created_at       INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_exercises_topic
+        ON grammar_exercises(topic_id, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_grammar_exercises_type
+        ON grammar_exercises(exercise_type);
+
+      -- Per-topic mastery, recomputed inside the same transaction as the
+      -- attempt so the stored status can never drift from the attempt log.
+      CREATE TABLE IF NOT EXISTS grammar_mastery (
+        topic_id            TEXT PRIMARY KEY REFERENCES grammar_topics(id) ON DELETE CASCADE,
+        exercises_total     INTEGER NOT NULL DEFAULT 0,
+        exercises_attempted INTEGER NOT NULL DEFAULT 0,
+        exercises_correct   INTEGER NOT NULL DEFAULT 0,
+        attempts            INTEGER NOT NULL DEFAULT 0,
+        correct             INTEGER NOT NULL DEFAULT 0,
+        incorrect           INTEGER NOT NULL DEFAULT 0,
+        hints_used          INTEGER NOT NULL DEFAULT 0,
+        accuracy            REAL NOT NULL DEFAULT 0,
+        status              TEXT NOT NULL DEFAULT 'not_started',
+        mastered_at         INTEGER,
+        updated_at          INTEGER NOT NULL
+      );
+
+      -- Grammar attempts reuse the shared exercise log and extend it with the
+      -- fields the mastery rules need.
+      ALTER TABLE exercise_history ADD COLUMN exercise_id TEXT
+        REFERENCES grammar_exercises(id) ON DELETE SET NULL;
+      ALTER TABLE exercise_history ADD COLUMN topic_id TEXT;
+      ALTER TABLE exercise_history ADD COLUMN hints_used INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE exercise_history ADD COLUMN difficulty INTEGER;
+      ALTER TABLE exercise_history ADD COLUMN repeated_mistake INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX IF NOT EXISTS idx_exercise_history_topic
+        ON exercise_history(topic_id, attempt_at DESC);
+    `,
+  },
+  {
+    version: 10,
+    name: "sentence_patterns",
+    sql: `
+      CREATE TABLE IF NOT EXISTS pattern_sources (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        url          TEXT,
+        license      TEXT NOT NULL,
+        license_url  TEXT,
+        attribution  TEXT NOT NULL,
+        retrieved_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS pattern_categories (
+        id           TEXT PRIMARY KEY,
+        slug         TEXT NOT NULL UNIQUE,
+        name         TEXT NOT NULL,
+        description  TEXT,
+        sort_order   INTEGER NOT NULL DEFAULT 0,
+        -- Curriculum-level default; the source does not state CEFR levels.
+        default_cefr TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_pattern_categories_sort
+        ON pattern_categories(sort_order);
+
+      CREATE TABLE IF NOT EXISTS sentence_patterns (
+        id                 TEXT PRIMARY KEY,
+        category_id        TEXT NOT NULL REFERENCES pattern_categories(id) ON DELETE CASCADE,
+        cefr_level         TEXT,
+        -- curriculum_default | source
+        level_source       TEXT NOT NULL DEFAULT 'curriculum_default',
+        title              TEXT NOT NULL,
+        purpose            TEXT,
+        context_of_use     TEXT,
+        german_template    TEXT NOT NULL,
+        english_explanation TEXT,
+        register           TEXT,
+        slots_json         TEXT,
+        variants_json      TEXT,
+        mistakes_json      TEXT,
+        audio_json         TEXT,
+        source_id          TEXT REFERENCES pattern_sources(id) ON DELETE SET NULL,
+        source_ref         TEXT,
+        -- source_verified | generated
+        verification       TEXT NOT NULL DEFAULT 'source_verified',
+        sort_order         INTEGER NOT NULL DEFAULT 0,
+        created_at         INTEGER NOT NULL,
+        updated_at         INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sentence_patterns_category
+        ON sentence_patterns(category_id, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_sentence_patterns_cefr
+        ON sentence_patterns(cefr_level);
+      CREATE INDEX IF NOT EXISTS idx_sentence_patterns_verify
+        ON sentence_patterns(verification);
+
+      CREATE TABLE IF NOT EXISTS pattern_examples (
+        id          TEXT PRIMARY KEY,
+        pattern_id  TEXT NOT NULL REFERENCES sentence_patterns(id) ON DELETE CASCADE,
+        german      TEXT NOT NULL,
+        english     TEXT,
+        position    INTEGER NOT NULL DEFAULT 0,
+        source_id   TEXT REFERENCES pattern_sources(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pattern_examples_pattern
+        ON pattern_examples(pattern_id, position);
+
+      CREATE TABLE IF NOT EXISTS pattern_relations (
+        id                TEXT PRIMARY KEY,
+        pattern_id        TEXT NOT NULL REFERENCES sentence_patterns(id) ON DELETE CASCADE,
+        relation_type     TEXT NOT NULL,
+        target_pattern_id TEXT NOT NULL REFERENCES sentence_patterns(id) ON DELETE CASCADE
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_pattern_relations
+        ON pattern_relations(pattern_id, relation_type, target_pattern_id);
+      CREATE INDEX IF NOT EXISTS idx_pattern_relations_target
+        ON pattern_relations(target_pattern_id);
+
+      CREATE TABLE IF NOT EXISTS pattern_grammar_links (
+        id          TEXT PRIMARY KEY,
+        pattern_id  TEXT NOT NULL REFERENCES sentence_patterns(id) ON DELETE CASCADE,
+        topic_slug  TEXT NOT NULL,
+        note        TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_pattern_grammar_links
+        ON pattern_grammar_links(pattern_id, topic_slug);
+      CREATE INDEX IF NOT EXISTS idx_pattern_grammar_topic
+        ON pattern_grammar_links(topic_slug);
+    `,
+  },
+  {
+    version: 11,
+    name: "pattern_practice",
+    sql: `
+      -- Sentence-construction practice attempts, recorded in the shared
+      -- exercise log but tagged with the pattern they belong to.
+      ALTER TABLE exercise_history ADD COLUMN pattern_id TEXT;
+      -- Stable key of the derived practice exercise (not a grammar_exercises
+      -- row, so it cannot use that foreign key).
+      ALTER TABLE exercise_history ADD COLUMN exercise_ref TEXT;
+      CREATE INDEX IF NOT EXISTS idx_exercise_history_pattern
+        ON exercise_history(pattern_id, attempt_at DESC);
+
+      CREATE TABLE IF NOT EXISTS pattern_mastery (
+        pattern_id         TEXT PRIMARY KEY REFERENCES sentence_patterns(id) ON DELETE CASCADE,
+        exercises_total    INTEGER NOT NULL DEFAULT 0,
+        attempts           INTEGER NOT NULL DEFAULT 0,
+        correct            INTEGER NOT NULL DEFAULT 0,
+        incorrect          INTEGER NOT NULL DEFAULT 0,
+        repeated_mistakes  INTEGER NOT NULL DEFAULT 0,
+        accuracy           REAL NOT NULL DEFAULT 0,
+        status             TEXT NOT NULL DEFAULT 'not_started',
+        practiced_at       INTEGER,
+        mastered_at        INTEGER,
+        updated_at         INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pattern_mastery_status
+        ON pattern_mastery(status);
+    `,
+  },
 ];
 
 export interface MigrationLog {
