@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveDatabasePath } from "@/db/path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   closeDatabase,
@@ -11,6 +12,7 @@ import {
   initializeDatabase,
   isDatabaseOpen,
   MigrationError,
+  migrations,
   withTransaction,
 } from "@/db";
 import { settingsRepo } from "@/data/repositories/settingsRepo";
@@ -81,12 +83,12 @@ describe("database initialization", () => {
   });
 
   it("records the schema version", () => {
-    expect(getSchemaVersion()).toBe(1);
+    expect(getSchemaVersion()).toBe(migrations.length);
   });
 
   it("is idempotent — initialising again changes nothing", () => {
     expect(() => initializeDatabase()).not.toThrow();
-    expect(getSchemaVersion()).toBe(1);
+    expect(getSchemaVersion()).toBe(migrations.length);
     expect(isDatabaseOpen()).toBe(true);
   });
 
@@ -101,6 +103,39 @@ describe("database initialization", () => {
 
     closeDatabase();
     fs.rmSync(directory, { recursive: true, force: true });
+  });
+});
+
+describe("database location", () => {
+  const saved = {
+    APP_DATA_DIR: process.env.APP_DATA_DIR,
+    DEUTSCHWERK_DB_PATH: process.env.DEUTSCHWERK_DB_PATH,
+    XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+  };
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it("treats blank environment overrides as unset", () => {
+    // `.env` ships `XDG_DATA_HOME=""` etc. A plain `??` keeps the empty string
+    // and the database silently lands inside the project directory.
+    process.env.APP_DATA_DIR = "";
+    process.env.DEUTSCHWERK_DB_PATH = "";
+    process.env.XDG_DATA_HOME = "";
+
+    const resolved = resolveDatabasePath();
+    expect(path.isAbsolute(resolved)).toBe(true);
+    expect(resolved.startsWith(process.cwd() + path.sep)).toBe(false);
+    expect(resolved.endsWith(path.join("deutschwerk", "deutschwerk.db"))).toBe(true);
+  });
+
+  it("honours an explicit override when it is non-blank", () => {
+    process.env.DEUTSCHWERK_DB_PATH = path.join(os.tmpdir(), "explicit.db");
+    expect(resolveDatabasePath()).toBe(path.join(os.tmpdir(), "explicit.db"));
   });
 });
 
@@ -121,7 +156,7 @@ describe("database persistence", () => {
 
     reopenDatabase(testDb.filePath);
 
-    expect(getSchemaVersion()).toBe(1);
+    expect(getSchemaVersion()).toBe(migrations.length);
     expect(await settingsRepo.get("learning.level")).toBe("A2");
   });
 
@@ -133,7 +168,8 @@ describe("database persistence", () => {
     const versions = getDb().all(sql`SELECT version FROM schema_migrations`) as Array<{
       version: number;
     }>;
-    expect(versions).toHaveLength(1);
+    expect(versions).toHaveLength(migrations.length);
+    expect(new Set(versions.map((row) => row.version)).size).toBe(versions.length);
     expect(await settingsRepo.get("app.language")).toBe("en");
   });
 });

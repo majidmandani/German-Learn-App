@@ -191,6 +191,419 @@ export const migrations: Migration[] = [
         ON exercise_history(module, attempt_at DESC);
     `,
   },
+  {
+    version: 2,
+    name: "dictionary",
+    sql: `
+      CREATE TABLE IF NOT EXISTS dictionary_sources (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        edition      TEXT,
+        version      TEXT,
+        license      TEXT NOT NULL,
+        license_url  TEXT,
+        attribution  TEXT NOT NULL,
+        url          TEXT,
+        imported_at  INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS dictionary_entries (
+        id                TEXT PRIMARY KEY,
+        source_id         TEXT NOT NULL REFERENCES dictionary_sources(id) ON DELETE CASCADE,
+        source_entry_id   TEXT NOT NULL,
+        source_url        TEXT,
+        headword          TEXT NOT NULL,
+        headword_norm     TEXT NOT NULL,
+        headword_folded   TEXT NOT NULL,
+        language          TEXT NOT NULL DEFAULT 'de',
+        part_of_speech    TEXT,
+        pos_raw           TEXT,
+        cefr_level        TEXT,
+        gender            TEXT,
+        article           TEXT,
+        plural            TEXT,
+        genitive          TEXT,
+        infinitive        TEXT,
+        auxiliary_verb    TEXT,
+        past_participle   TEXT,
+        prateritum        TEXT,
+        separable         INTEGER,
+        reflexive         INTEGER,
+        comparative       TEXT,
+        superlative       TEXT,
+        ipa               TEXT,
+        syllables         TEXT,
+        stress            TEXT,
+        audio_url         TEXT,
+        audio_attribution TEXT,
+        created_at        INTEGER NOT NULL,
+        updated_at        INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_dict_entry_source
+        ON dictionary_entries(source_id, source_entry_id);
+      CREATE INDEX IF NOT EXISTS idx_dict_entries_norm
+        ON dictionary_entries(language, headword_norm);
+      CREATE INDEX IF NOT EXISTS idx_dict_entries_folded
+        ON dictionary_entries(headword_folded);
+      CREATE INDEX IF NOT EXISTS idx_dict_entries_lemma
+        ON dictionary_entries(headword);
+      CREATE INDEX IF NOT EXISTS idx_dict_entries_pos
+        ON dictionary_entries(part_of_speech);
+
+      CREATE TABLE IF NOT EXISTS dictionary_senses (
+        id              TEXT PRIMARY KEY,
+        entry_id        TEXT NOT NULL REFERENCES dictionary_entries(id) ON DELETE CASCADE,
+        source_sense_id TEXT,
+        position        INTEGER NOT NULL DEFAULT 0,
+        definition      TEXT,
+        usage_label     TEXT,
+        tags            TEXT,
+        created_at      INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_dict_senses_entry
+        ON dictionary_senses(entry_id, position);
+
+      CREATE TABLE IF NOT EXISTS dictionary_translations (
+        id        TEXT PRIMARY KEY,
+        sense_id  TEXT NOT NULL REFERENCES dictionary_senses(id) ON DELETE CASCADE,
+        language  TEXT NOT NULL DEFAULT 'en',
+        text      TEXT NOT NULL,
+        text_norm TEXT NOT NULL,
+        position  INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_dict_trans_norm
+        ON dictionary_translations(language, text_norm);
+      CREATE INDEX IF NOT EXISTS idx_dict_trans_text
+        ON dictionary_translations(text);
+
+      CREATE TABLE IF NOT EXISTS dictionary_examples (
+        id          TEXT PRIMARY KEY,
+        entry_id    TEXT NOT NULL REFERENCES dictionary_entries(id) ON DELETE CASCADE,
+        sense_id    TEXT REFERENCES dictionary_senses(id) ON DELETE CASCADE,
+        german      TEXT NOT NULL,
+        english     TEXT,
+        reference   TEXT,
+        source_id   TEXT REFERENCES dictionary_sources(id) ON DELETE SET NULL,
+        attribution TEXT,
+        position    INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_dict_examples_entry
+        ON dictionary_examples(entry_id);
+      CREATE INDEX IF NOT EXISTS idx_dict_examples_de
+        ON dictionary_examples(german);
+
+      CREATE TABLE IF NOT EXISTS dictionary_relationships (
+        id              TEXT PRIMARY KEY,
+        entry_id        TEXT NOT NULL REFERENCES dictionary_entries(id) ON DELETE CASCADE,
+        relation_type   TEXT NOT NULL,
+        target_word     TEXT NOT NULL,
+        target_entry_id TEXT REFERENCES dictionary_entries(id) ON DELETE SET NULL,
+        sense_id        TEXT REFERENCES dictionary_senses(id) ON DELETE CASCADE,
+        position        INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_dict_rel_entry
+        ON dictionary_relationships(entry_id, relation_type);
+      CREATE INDEX IF NOT EXISTS idx_dict_rel_target
+        ON dictionary_relationships(target_word);
+
+      CREATE TABLE IF NOT EXISTS dictionary_import_runs (
+        id                     TEXT PRIMARY KEY,
+        source_id              TEXT NOT NULL REFERENCES dictionary_sources(id) ON DELETE CASCADE,
+        file_path              TEXT NOT NULL,
+        status                 TEXT NOT NULL,
+        records_processed      INTEGER NOT NULL DEFAULT 0,
+        records_inserted       INTEGER NOT NULL DEFAULT 0,
+        records_skipped        INTEGER NOT NULL DEFAULT 0,
+        records_invalid        INTEGER NOT NULL DEFAULT 0,
+        duplicates_detected    INTEGER NOT NULL DEFAULT 0,
+        senses_inserted        INTEGER NOT NULL DEFAULT 0,
+        translations_inserted  INTEGER NOT NULL DEFAULT 0,
+        examples_inserted      INTEGER NOT NULL DEFAULT 0,
+        relationships_inserted INTEGER NOT NULL DEFAULT 0,
+        started_at             INTEGER NOT NULL,
+        finished_at            INTEGER,
+        error                  TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_dict_runs_started
+        ON dictionary_import_runs(started_at DESC);
+    `,
+  },
+  {
+    version: 3,
+    name: "dictionary_forms",
+    sql: `
+      -- Inflected forms taken from the source's own inflection tables, so
+      -- "Häuser" resolves to "Haus" without any hand-written suffix rules.
+      CREATE TABLE IF NOT EXISTS dictionary_forms (
+        id          TEXT PRIMARY KEY,
+        entry_id    TEXT NOT NULL REFERENCES dictionary_entries(id) ON DELETE CASCADE,
+        form        TEXT NOT NULL,
+        form_norm   TEXT NOT NULL,
+        form_folded TEXT NOT NULL,
+        tags        TEXT,
+        position    INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_dict_forms_folded ON dictionary_forms(form_folded);
+      CREATE INDEX IF NOT EXISTS idx_dict_forms_norm    ON dictionary_forms(form_norm);
+      CREATE INDEX IF NOT EXISTS idx_dict_forms_entry   ON dictionary_forms(entry_id);
+    `,
+  },
+  {
+    version: 4,
+    name: "dictionary_search_indexes",
+    sql: `
+      -- Joining translations to their sense during result assembly previously
+      -- scanned the whole translation table.
+      CREATE INDEX IF NOT EXISTS idx_dict_trans_sense
+        ON dictionary_translations(sense_id);
+      -- Serves English prefix lookups directly (language equality + LIKE).
+      CREATE INDEX IF NOT EXISTS idx_dict_trans_lang_norm
+        ON dictionary_translations(language, text_norm);
+      -- Candidate set for "exact German headword" ranking.
+      CREATE INDEX IF NOT EXISTS idx_dict_entries_headword_exact
+        ON dictionary_entries(headword);
+    `,
+  },
+  {
+    version: 5,
+    name: "vocabulary_lists",
+    sql: `
+      -- Saved word now points at the dictionary entry it came from. Existing
+      -- rows keep NULL (nothing is deleted or rewritten) and the UI treats a
+      -- missing target as "entry unavailable".
+      ALTER TABLE vocabulary ADD COLUMN entry_id TEXT
+        REFERENCES dictionary_entries(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_vocabulary_entry ON vocabulary(entry_id);
+
+      CREATE TABLE IF NOT EXISTS vocabulary_lists (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        description TEXT,
+        created_at  INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS vocabulary_list_items (
+        id            TEXT PRIMARY KEY,
+        list_id       TEXT NOT NULL REFERENCES vocabulary_lists(id) ON DELETE CASCADE,
+        vocabulary_id TEXT NOT NULL REFERENCES vocabulary(id) ON DELETE CASCADE,
+        added_at      INTEGER NOT NULL
+      );
+      -- A word may appear at most once per list, and in any number of lists.
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_vocab_list_item
+        ON vocabulary_list_items(list_id, vocabulary_id);
+      CREATE INDEX IF NOT EXISTS idx_vocab_list_items_vocab
+        ON vocabulary_list_items(vocabulary_id);
+
+      -- Canonical learning statuses (Task 09). Values outside the set are
+      -- normalised rather than dropped: no row is deleted, and no code has ever
+      -- written a value outside this set, so this is a no-op on healthy data.
+      UPDATE vocabulary SET learning_status = 'learning'
+        WHERE learning_status NOT IN ('new','learning','difficult','mastered');
+    `,
+  },
+  {
+    version: 6,
+    name: "spaced_repetition",
+    sql: `
+      -- Algorithm configuration actually in use (ts-fsrs / FSRS).
+      CREATE TABLE IF NOT EXISTS srs_config (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        algorithm  TEXT NOT NULL,
+        version    TEXT NOT NULL,
+        params_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      -- One scheduling record per saved word (per user). UNIQUE is the
+      -- guarantee that a word can never be scheduled twice.
+      CREATE TABLE IF NOT EXISTS flashcards (
+        id             TEXT PRIMARY KEY,
+        vocabulary_id  TEXT NOT NULL UNIQUE REFERENCES vocabulary(id) ON DELETE CASCADE,
+        state          INTEGER NOT NULL DEFAULT 0,
+        due_at         INTEGER NOT NULL,
+        stability      REAL NOT NULL DEFAULT 0,
+        difficulty     REAL NOT NULL DEFAULT 0,
+        elapsed_days   INTEGER NOT NULL DEFAULT 0,
+        scheduled_days INTEGER NOT NULL DEFAULT 0,
+        learning_steps INTEGER NOT NULL DEFAULT 0,
+        reps           INTEGER NOT NULL DEFAULT 0,
+        lapses         INTEGER NOT NULL DEFAULT 0,
+        last_review_at INTEGER,
+        algorithm      TEXT NOT NULL DEFAULT 'FSRS',
+        created_at     INTEGER NOT NULL,
+        updated_at     INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_flashcards_due ON flashcards(due_at);
+      CREATE INDEX IF NOT EXISTS idx_flashcards_state ON flashcards(state);
+
+      -- Review sessions keep their card queue so an exit mid-session loses
+      -- nothing that was already submitted.
+      CREATE TABLE IF NOT EXISTS review_sessions (
+        id            TEXT PRIMARY KEY,
+        source        TEXT NOT NULL,
+        list_id       TEXT REFERENCES vocabulary_lists(id) ON DELETE SET NULL,
+        card_ids      TEXT NOT NULL,
+        position      INTEGER NOT NULL DEFAULT 0,
+        status        TEXT NOT NULL DEFAULT 'running',
+        started_at    INTEGER NOT NULL,
+        finished_at   INTEGER,
+        reviewed_count INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_review_sessions_started
+        ON review_sessions(started_at DESC);
+
+      -- Append-only history. Updating a flashcard never rewrites these rows.
+      CREATE TABLE IF NOT EXISTS review_logs (
+        id              TEXT PRIMARY KEY,
+        session_id      TEXT REFERENCES review_sessions(id) ON DELETE SET NULL,
+        flashcard_id    TEXT NOT NULL REFERENCES flashcards(id) ON DELETE CASCADE,
+        vocabulary_id   TEXT NOT NULL REFERENCES vocabulary(id) ON DELETE CASCADE,
+        rating          INTEGER NOT NULL,
+        reviewed_at     INTEGER NOT NULL,
+        prev_state      INTEGER,
+        prev_due_at     INTEGER,
+        prev_stability  REAL,
+        next_state      INTEGER NOT NULL,
+        next_due_at     INTEGER NOT NULL,
+        next_stability  REAL,
+        elapsed_days    INTEGER,
+        scheduled_days  INTEGER,
+        duration_ms     INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_review_logs_at ON review_logs(reviewed_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_review_logs_vocab
+        ON review_logs(vocabulary_id, reviewed_at DESC);
+    `,
+  },
+  {
+    version: 7,
+    name: "grammar_curriculum",
+    sql: `
+      -- Licensed content sources referenced by every imported row.
+      CREATE TABLE IF NOT EXISTS grammar_sources (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        url          TEXT,
+        license      TEXT NOT NULL,
+        license_url  TEXT,
+        attribution  TEXT NOT NULL,
+        retrieved_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS grammar_levels (
+        code        TEXT PRIMARY KEY,
+        title       TEXT NOT NULL,
+        description TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS grammar_categories (
+        id          TEXT PRIMARY KEY,
+        level_code  TEXT NOT NULL REFERENCES grammar_levels(code) ON DELETE CASCADE,
+        name        TEXT NOT NULL,
+        description TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_categories_level
+        ON grammar_categories(level_code, sort_order);
+
+      CREATE TABLE IF NOT EXISTS grammar_topics (
+        id                TEXT PRIMARY KEY,
+        category_id       TEXT NOT NULL REFERENCES grammar_categories(id) ON DELETE CASCADE,
+        level_code        TEXT NOT NULL REFERENCES grammar_levels(code) ON DELETE CASCADE,
+        slug              TEXT NOT NULL UNIQUE,
+        name              TEXT NOT NULL,
+        short_description TEXT,
+        difficulty        INTEGER NOT NULL DEFAULT 1,
+        -- structure_only | explained | partial
+        content_status    TEXT NOT NULL DEFAULT 'structure_only',
+        source_id         TEXT REFERENCES grammar_sources(id) ON DELETE SET NULL,
+        sort_order        INTEGER NOT NULL DEFAULT 0,
+        created_at        INTEGER NOT NULL,
+        updated_at        INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_topics_level
+        ON grammar_topics(level_code, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_grammar_topics_category
+        ON grammar_topics(category_id, sort_order);
+
+      -- English-language instruction for a topic.
+      CREATE TABLE IF NOT EXISTS grammar_explanations (
+        id                  TEXT PRIMARY KEY,
+        topic_id            TEXT NOT NULL REFERENCES grammar_topics(id) ON DELETE CASCADE,
+        language            TEXT NOT NULL DEFAULT 'en',
+        english_explanation TEXT NOT NULL,
+        german_terminology  TEXT,
+        when_why            TEXT,
+        formula             TEXT,
+        conditions          TEXT,
+        exceptions          TEXT,
+        source_id           TEXT REFERENCES grammar_sources(id) ON DELETE SET NULL,
+        created_at          INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_explanations_topic
+        ON grammar_explanations(topic_id);
+
+      CREATE TABLE IF NOT EXISTS grammar_examples (
+        id          TEXT PRIMARY KEY,
+        topic_id    TEXT NOT NULL REFERENCES grammar_topics(id) ON DELETE CASCADE,
+        german      TEXT NOT NULL,
+        english     TEXT,
+        explanation TEXT,
+        highlight   TEXT,
+        source_id   TEXT REFERENCES grammar_sources(id) ON DELETE SET NULL,
+        sort_order  INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_examples_topic
+        ON grammar_examples(topic_id, sort_order);
+
+      CREATE TABLE IF NOT EXISTS grammar_mistakes (
+        id          TEXT PRIMARY KEY,
+        topic_id    TEXT NOT NULL REFERENCES grammar_topics(id) ON DELETE CASCADE,
+        incorrect   TEXT NOT NULL,
+        correct     TEXT NOT NULL,
+        explanation TEXT NOT NULL,
+        rule_text   TEXT,
+        source_id   TEXT REFERENCES grammar_sources(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_mistakes_topic
+        ON grammar_mistakes(topic_id);
+
+      -- prerequisite | related | overlaps
+      CREATE TABLE IF NOT EXISTS grammar_topic_relations (
+        id              TEXT PRIMARY KEY,
+        topic_id        TEXT NOT NULL REFERENCES grammar_topics(id) ON DELETE CASCADE,
+        relation_type   TEXT NOT NULL,
+        target_topic_id TEXT NOT NULL REFERENCES grammar_topics(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_relations_topic
+        ON grammar_topic_relations(topic_id, relation_type);
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_grammar_relations
+        ON grammar_topic_relations(topic_id, relation_type, target_topic_id);
+
+      -- Prepared for exercises / vocabulary / sentence patterns (later tasks).
+      CREATE TABLE IF NOT EXISTS grammar_topic_links (
+        id          TEXT PRIMARY KEY,
+        topic_id    TEXT NOT NULL REFERENCES grammar_topics(id) ON DELETE CASCADE,
+        target_type TEXT NOT NULL,
+        target_id   TEXT NOT NULL,
+        note        TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_grammar_links_topic
+        ON grammar_topic_links(topic_id, target_type);
+    `,
+  },
+  {
+    version: 8,
+    name: "grammar_german_terms",
+    sql: `
+      -- German names of the grammar concepts, so search can find "Akkusativ",
+      -- "Wechselpräpositionen", "Konjunktiv II" and so on. Additive only: no
+      -- existing row or column is changed.
+      ALTER TABLE grammar_topics ADD COLUMN german_terms TEXT;
+    `,
+  },
 ];
 
 export interface MigrationLog {
