@@ -20,29 +20,43 @@ import path from "node:path";
 export const APP_NAME = "Deutschwerk";
 export const DATABASE_FILENAME = "deutschwerk.db";
 
+/**
+ * Reads an environment variable, treating missing **and blank** values as unset.
+ *
+ * `.env` files frequently contain `XDG_DATA_HOME=""` / `APP_DATA_DIR=""`.
+ * A plain `??` would keep the empty string (it is not null), producing a
+ * relative path and silently writing the database into the project directory.
+ */
+function env(name: string): string | undefined {
+  const value = process.env[name];
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function resolveAppDataDir(): string {
-  const override = process.env.APP_DATA_DIR;
+  const override = env("APP_DATA_DIR");
   if (override) return override;
 
   const home = os.homedir();
   switch (process.platform) {
     case "win32":
       return path.join(
-        process.env.APPDATA ?? path.join(home, "AppData", "Roaming"),
+        env("APPDATA") ?? path.join(home, "AppData", "Roaming"),
         APP_NAME,
       );
     case "darwin":
       return path.join(home, "Library", "Application Support", APP_NAME);
     default:
       return path.join(
-        process.env.XDG_DATA_HOME ?? path.join(home, ".local", "share"),
+        env("XDG_DATA_HOME") ?? path.join(home, ".local", "share"),
         "deutschwerk",
       );
   }
 }
 
 export function resolveDatabasePath(): string {
-  const explicit = process.env.DEUTSCHWERK_DB_PATH;
+  const explicit = env("DEUTSCHWERK_DB_PATH");
   if (explicit) return explicit;
   return path.join(resolveAppDataDir(), DATABASE_FILENAME);
 }

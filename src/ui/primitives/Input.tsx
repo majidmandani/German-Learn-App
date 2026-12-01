@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import type { InputHTMLAttributes, ReactNode } from "react";
+import type { InputHTMLAttributes, ReactNode, Ref } from "react";
 import { cn } from "@/lib/cn";
 
 export type FieldSize = "sm" | "md" | "lg";
@@ -15,6 +15,8 @@ export interface InputProps
   trailing?: ReactNode;
   /** Control height. Named `fieldSize` because the native `size` attribute is a number. */
   fieldSize?: FieldSize;
+  /** React 19 passes `ref` as a plain prop. */
+  ref?: Ref<HTMLInputElement>;
 }
 
 const sizeClass: Record<FieldSize, string> = {
@@ -39,6 +41,7 @@ export function Input({
   fieldSize = "md",
   className,
   id,
+  ref,
   ...rest
 }: InputProps) {
   const autoId = useId();
@@ -68,6 +71,7 @@ export function Input({
 
         <input
           id={fieldId}
+          ref={ref}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
           className={cn(

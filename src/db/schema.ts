@@ -1,4 +1,11 @@
-import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 /**
  * Drizzle schema for the local SQLite database.
@@ -29,6 +36,10 @@ export const vocabulary = sqliteTable(
   "vocabulary",
   {
     id: text("id").primaryKey(),
+    /** Dictionary entry this saved word came from; null for legacy rows. */
+    entryId: text("entry_id").references(() => dictionaryEntries.id, {
+      onDelete: "set null",
+    }),
     german: text("german").notNull(),
     wordType: text("word_type"),
     article: text("article"),
@@ -45,6 +56,35 @@ export const vocabulary = sqliteTable(
     index("idx_vocabulary_german").on(table.german),
     index("idx_vocabulary_status").on(table.learningStatus),
     index("idx_vocabulary_fav").on(table.favorite),
+    index("idx_vocabulary_entry").on(table.entryId),
+  ],
+);
+
+/** Personal vocabulary lists ("A1 Important Words", "Difficult Verbs", …). */
+export const vocabularyLists = sqliteTable("vocabulary_lists", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/** List membership — many-to-many between a list and saved vocabulary. */
+export const vocabularyListItems = sqliteTable(
+  "vocabulary_list_items",
+  {
+    id: text("id").primaryKey(),
+    listId: text("list_id")
+      .notNull()
+      .references(() => vocabularyLists.id, { onDelete: "cascade" }),
+    vocabularyId: text("vocabulary_id")
+      .notNull()
+      .references(() => vocabulary.id, { onDelete: "cascade" }),
+    addedAt: integer("added_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ux_vocab_list_item").on(table.listId, table.vocabularyId),
+    index("idx_vocab_list_items_vocab").on(table.vocabularyId),
   ],
 );
 
@@ -224,6 +264,446 @@ export const exerciseHistory = sqliteTable(
   ],
 );
 
+/* ------------------------------------------------------- dictionary */
+
+/** A licensed dataset that dictionary rows were imported from. */
+/** The FSRS configuration actually in use (single row, id = 1). */
+export const srsConfig = sqliteTable("srs_config", {
+  id: integer("id").primaryKey(),
+  algorithm: text("algorithm").notNull(),
+  version: text("version").notNull(),
+  paramsJson: text("params_json").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/** Spaced-repetition scheduling state — one row per saved word. */
+export const flashcards = sqliteTable(
+  "flashcards",
+  {
+    id: text("id").primaryKey(),
+    vocabularyId: text("vocabulary_id")
+      .notNull()
+      .unique()
+      .references(() => vocabulary.id, { onDelete: "cascade" }),
+    /** FSRS State: 0 New, 1 Learning, 2 Review, 3 Relearning. */
+    state: integer("state").notNull().default(0),
+    dueAt: integer("due_at", { mode: "timestamp_ms" }).notNull(),
+    stability: real("stability").notNull().default(0),
+    difficulty: real("difficulty").notNull().default(0),
+    elapsedDays: integer("elapsed_days").notNull().default(0),
+    scheduledDays: integer("scheduled_days").notNull().default(0),
+    learningSteps: integer("learning_steps").notNull().default(0),
+    reps: integer("reps").notNull().default(0),
+    lapses: integer("lapses").notNull().default(0),
+    lastReviewAt: integer("last_review_at", { mode: "timestamp_ms" }),
+    algorithm: text("algorithm").notNull().default("FSRS"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_flashcards_due").on(table.dueAt),
+    index("idx_flashcards_state").on(table.state),
+  ],
+);
+
+export const reviewSessions = sqliteTable(
+  "review_sessions",
+  {
+    id: text("id").primaryKey(),
+    source: text("source").notNull(),
+    listId: text("list_id").references(() => vocabularyLists.id, {
+      onDelete: "set null",
+    }),
+    /** JSON array of flashcard ids — the session's fixed queue. */
+    cardIds: text("card_ids").notNull(),
+    position: integer("position").notNull().default(0),
+    status: text("status").notNull().default("running"),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+    reviewedCount: integer("reviewed_count").notNull().default(0),
+  },
+  (table) => [index("idx_review_sessions_started").on(table.startedAt)],
+);
+
+export const reviewLogs = sqliteTable(
+  "review_logs",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id").references(() => reviewSessions.id, {
+      onDelete: "set null",
+    }),
+    flashcardId: text("flashcard_id")
+      .notNull()
+      .references(() => flashcards.id, { onDelete: "cascade" }),
+    vocabularyId: text("vocabulary_id")
+      .notNull()
+      .references(() => vocabulary.id, { onDelete: "cascade" }),
+    /** FSRS Rating: 1 Again, 2 Hard, 3 Good, 4 Easy. */
+    rating: integer("rating").notNull(),
+    reviewedAt: integer("reviewed_at", { mode: "timestamp_ms" }).notNull(),
+    prevState: integer("prev_state"),
+    prevDueAt: integer("prev_due_at", { mode: "timestamp_ms" }),
+    prevStability: real("prev_stability"),
+    nextState: integer("next_state").notNull(),
+    nextDueAt: integer("next_due_at", { mode: "timestamp_ms" }).notNull(),
+    nextStability: real("next_stability"),
+    elapsedDays: integer("elapsed_days"),
+    scheduledDays: integer("scheduled_days"),
+    durationMs: integer("duration_ms"),
+  },
+  (table) => [
+    index("idx_review_logs_at").on(table.reviewedAt),
+    index("idx_review_logs_vocab").on(table.vocabularyId, table.reviewedAt),
+  ],
+);
+
+/* --------------------------------------------------------------- grammar */
+
+/** A licensed content source referenced by imported grammar rows. */
+export const grammarSources = sqliteTable("grammar_sources", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  url: text("url"),
+  license: text("license").notNull(),
+  licenseUrl: text("license_url"),
+  attribution: text("attribution").notNull(),
+  retrievedAt: integer("retrieved_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const grammarLevels = sqliteTable("grammar_levels", {
+  code: text("code").primaryKey(),
+  title: text("title").notNull(),
+  description: text("description"),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+export const grammarCategories = sqliteTable(
+  "grammar_categories",
+  {
+    id: text("id").primaryKey(),
+    levelCode: text("level_code")
+      .notNull()
+      .references(() => grammarLevels.code, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (table) => [index("idx_grammar_categories_level").on(table.levelCode, table.sortOrder)],
+);
+
+export const grammarTopics = sqliteTable(
+  "grammar_topics",
+  {
+    id: text("id").primaryKey(),
+    categoryId: text("category_id")
+      .notNull()
+      .references(() => grammarCategories.id, { onDelete: "cascade" }),
+    levelCode: text("level_code")
+      .notNull()
+      .references(() => grammarLevels.code, { onDelete: "cascade" }),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    /** German names of the concept, comma-separated (curriculum metadata). */
+    germanTerms: text("german_terms"),
+    shortDescription: text("short_description"),
+    difficulty: integer("difficulty").notNull().default(1),
+    contentStatus: text("content_status").notNull().default("structure_only"),
+    sourceId: text("source_id").references(() => grammarSources.id, {
+      onDelete: "set null",
+    }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_grammar_topics_level").on(table.levelCode, table.sortOrder),
+    index("idx_grammar_topics_category").on(table.categoryId, table.sortOrder),
+  ],
+);
+
+export const grammarExplanations = sqliteTable(
+  "grammar_explanations",
+  {
+    id: text("id").primaryKey(),
+    topicId: text("topic_id")
+      .notNull()
+      .references(() => grammarTopics.id, { onDelete: "cascade" }),
+    language: text("language").notNull().default("en"),
+    englishExplanation: text("english_explanation").notNull(),
+    germanTerminology: text("german_terminology"),
+    whenWhy: text("when_why"),
+    formula: text("formula"),
+    conditions: text("conditions"),
+    exceptions: text("exceptions"),
+    sourceId: text("source_id").references(() => grammarSources.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("idx_grammar_explanations_topic").on(table.topicId)],
+);
+
+export const grammarExamples = sqliteTable(
+  "grammar_examples",
+  {
+    id: text("id").primaryKey(),
+    topicId: text("topic_id")
+      .notNull()
+      .references(() => grammarTopics.id, { onDelete: "cascade" }),
+    german: text("german").notNull(),
+    english: text("english"),
+    explanation: text("explanation"),
+    highlight: text("highlight"),
+    sourceId: text("source_id").references(() => grammarSources.id, {
+      onDelete: "set null",
+    }),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (table) => [index("idx_grammar_examples_topic").on(table.topicId, table.sortOrder)],
+);
+
+export const grammarMistakes = sqliteTable(
+  "grammar_mistakes",
+  {
+    id: text("id").primaryKey(),
+    topicId: text("topic_id")
+      .notNull()
+      .references(() => grammarTopics.id, { onDelete: "cascade" }),
+    incorrect: text("incorrect").notNull(),
+    correct: text("correct").notNull(),
+    explanation: text("explanation").notNull(),
+    ruleText: text("rule_text"),
+    sourceId: text("source_id").references(() => grammarSources.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [index("idx_grammar_mistakes_topic").on(table.topicId)],
+);
+
+export const grammarTopicRelations = sqliteTable(
+  "grammar_topic_relations",
+  {
+    id: text("id").primaryKey(),
+    topicId: text("topic_id")
+      .notNull()
+      .references(() => grammarTopics.id, { onDelete: "cascade" }),
+    relationType: text("relation_type").notNull(),
+    targetTopicId: text("target_topic_id")
+      .notNull()
+      .references(() => grammarTopics.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    index("idx_grammar_relations_topic").on(table.topicId, table.relationType),
+    uniqueIndex("ux_grammar_relations").on(
+      table.topicId,
+      table.relationType,
+      table.targetTopicId,
+    ),
+  ],
+);
+
+/** Reserved for exercises / vocabulary / sentence patterns in later tasks. */
+export const grammarTopicLinks = sqliteTable(
+  "grammar_topic_links",
+  {
+    id: text("id").primaryKey(),
+    topicId: text("topic_id")
+      .notNull()
+      .references(() => grammarTopics.id, { onDelete: "cascade" }),
+    targetType: text("target_type").notNull(),
+    targetId: text("target_id").notNull(),
+    note: text("note"),
+  },
+  (table) => [index("idx_grammar_links_topic").on(table.topicId, table.targetType)],
+);
+
+export const dictionarySources = sqliteTable("dictionary_sources", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  edition: text("edition"),
+  version: text("version"),
+  license: text("license").notNull(),
+  licenseUrl: text("license_url"),
+  attribution: text("attribution").notNull(),
+  url: text("url"),
+  importedAt: integer("imported_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const dictionaryEntries = sqliteTable(
+  "dictionary_entries",
+  {
+    id: text("id").primaryKey(),
+    sourceId: text("source_id")
+      .notNull()
+      .references(() => dictionarySources.id, { onDelete: "cascade" }),
+    sourceEntryId: text("source_entry_id").notNull(),
+    sourceUrl: text("source_url"),
+    headword: text("headword").notNull(),
+    headwordNorm: text("headword_norm").notNull(),
+    headwordFolded: text("headword_folded").notNull(),
+    language: text("language").notNull().default("de"),
+    partOfSpeech: text("part_of_speech"),
+    posRaw: text("pos_raw"),
+    cefrLevel: text("cefr_level"),
+    gender: text("gender"),
+    article: text("article"),
+    plural: text("plural"),
+    genitive: text("genitive"),
+    infinitive: text("infinitive"),
+    auxiliaryVerb: text("auxiliary_verb"),
+    pastParticiple: text("past_participle"),
+    prateritum: text("prateritum"),
+    separable: integer("separable", { mode: "boolean" }),
+    reflexive: integer("reflexive", { mode: "boolean" }),
+    comparative: text("comparative"),
+    superlative: text("superlative"),
+    ipa: text("ipa"),
+    syllables: text("syllables"),
+    stress: text("stress"),
+    audioUrl: text("audio_url"),
+    audioAttribution: text("audio_attribution"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ux_dict_entry_source").on(table.sourceId, table.sourceEntryId),
+    index("idx_dict_entries_norm").on(table.language, table.headwordNorm),
+    index("idx_dict_entries_folded").on(table.headwordFolded),
+    index("idx_dict_entries_lemma").on(table.headword),
+    index("idx_dict_entries_pos").on(table.partOfSpeech),
+  ],
+);
+
+export const dictionarySenses = sqliteTable(
+  "dictionary_senses",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => dictionaryEntries.id, { onDelete: "cascade" }),
+    sourceSenseId: text("source_sense_id"),
+    position: integer("position").notNull().default(0),
+    definition: text("definition"),
+    usageLabel: text("usage_label"),
+    tags: text("tags"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("idx_dict_senses_entry").on(table.entryId, table.position)],
+);
+
+export const dictionaryTranslations = sqliteTable(
+  "dictionary_translations",
+  {
+    id: text("id").primaryKey(),
+    senseId: text("sense_id")
+      .notNull()
+      .references(() => dictionarySenses.id, { onDelete: "cascade" }),
+    language: text("language").notNull().default("en"),
+    text: text("text").notNull(),
+    textNorm: text("text_norm").notNull(),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [
+    index("idx_dict_trans_norm").on(table.language, table.textNorm),
+    index("idx_dict_trans_text").on(table.text),
+  ],
+);
+
+export const dictionaryExamples = sqliteTable(
+  "dictionary_examples",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => dictionaryEntries.id, { onDelete: "cascade" }),
+    senseId: text("sense_id").references(() => dictionarySenses.id, {
+      onDelete: "cascade",
+    }),
+    german: text("german").notNull(),
+    english: text("english"),
+    reference: text("reference"),
+    sourceId: text("source_id").references(() => dictionarySources.id, {
+      onDelete: "set null",
+    }),
+    attribution: text("attribution"),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [
+    index("idx_dict_examples_entry").on(table.entryId),
+    index("idx_dict_examples_de").on(table.german),
+  ],
+);
+
+export const dictionaryRelationships = sqliteTable(
+  "dictionary_relationships",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => dictionaryEntries.id, { onDelete: "cascade" }),
+    relationType: text("relation_type").notNull(),
+    targetWord: text("target_word").notNull(),
+    targetEntryId: text("target_entry_id").references(
+      () => dictionaryEntries.id,
+      { onDelete: "set null" },
+    ),
+    senseId: text("sense_id").references(() => dictionarySenses.id, {
+      onDelete: "cascade",
+    }),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [
+    index("idx_dict_rel_entry").on(table.entryId, table.relationType),
+    index("idx_dict_rel_target").on(table.targetWord),
+  ],
+);
+
+/** Inflected surface forms supplied by the source's inflection tables. */
+export const dictionaryForms = sqliteTable(
+  "dictionary_forms",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => dictionaryEntries.id, { onDelete: "cascade" }),
+    form: text("form").notNull(),
+    formNorm: text("form_norm").notNull(),
+    formFolded: text("form_folded").notNull(),
+    tags: text("tags"),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [
+    index("idx_dict_forms_folded").on(table.formFolded),
+    index("idx_dict_forms_norm").on(table.formNorm),
+    index("idx_dict_forms_entry").on(table.entryId),
+  ],
+);
+
+export const dictionaryImportRuns = sqliteTable(
+  "dictionary_import_runs",
+  {
+    id: text("id").primaryKey(),
+    sourceId: text("source_id")
+      .notNull()
+      .references(() => dictionarySources.id, { onDelete: "cascade" }),
+    filePath: text("file_path").notNull(),
+    status: text("status").notNull(),
+    recordsProcessed: integer("records_processed").notNull().default(0),
+    recordsInserted: integer("records_inserted").notNull().default(0),
+    recordsSkipped: integer("records_skipped").notNull().default(0),
+    recordsInvalid: integer("records_invalid").notNull().default(0),
+    duplicatesDetected: integer("duplicates_detected").notNull().default(0),
+    sensesInserted: integer("senses_inserted").notNull().default(0),
+    translationsInserted: integer("translations_inserted").notNull().default(0),
+    examplesInserted: integer("examples_inserted").notNull().default(0),
+    relationshipsInserted: integer("relationships_inserted").notNull().default(0),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+    error: text("error"),
+  },
+  (table) => [index("idx_dict_runs_started").on(table.startedAt)],
+);
+
 export const schema = {
   settings,
   vocabulary,
@@ -237,6 +717,28 @@ export const schema = {
   textbookBookmarks,
   textbookNotes,
   exerciseHistory,
+  vocabularyLists,
+  vocabularyListItems,
+  srsConfig,
+  flashcards,
+  reviewSessions,
+  reviewLogs,
+  grammarSources,
+  grammarLevels,
+  grammarCategories,
+  grammarTopics,
+  grammarExplanations,
+  grammarExamples,
+  grammarMistakes,
+  grammarTopicRelations,
+  grammarTopicLinks,
+  dictionarySources,
+  dictionaryEntries,
+  dictionarySenses,
+  dictionaryTranslations,
+  dictionaryExamples,
+  dictionaryRelationships,
+  dictionaryImportRuns,
 };
 
 export type Schema = typeof schema;
