@@ -554,6 +554,213 @@ export const writingSubmissions = sqliteTable(
   ],
 );
 
+/* ---------------------------------------------- pronunciation training */
+
+export const pronunciationSources = sqliteTable("pronunciation_sources", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  url: text("url"),
+  license: text("license").notNull(),
+  licenseUrl: text("license_url"),
+  attribution: text("attribution").notNull(),
+  retrievedAt: integer("retrieved_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const pronunciationTopics = sqliteTable(
+  "pronunciation_topics",
+  {
+    id: text("id").primaryKey(),
+    category: text("category").notNull(),
+    level: text("level"),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    kind: text("kind").notNull(),
+    difficulty: integer("difficulty").notNull().default(1),
+    sortOrder: integer("sort_order").notNull().default(0),
+    sourceId: text("source_id").references(() => pronunciationSources.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_pron_topics_category").on(table.category, table.sortOrder),
+    index("idx_pron_topics_level").on(table.level),
+  ],
+);
+
+export const pronunciationEntries = sqliteTable(
+  "pronunciation_entries",
+  {
+    id: text("id").primaryKey(),
+    topicId: text("topic_id")
+      .notNull()
+      .references(() => pronunciationTopics.id, { onDelete: "cascade" }),
+    symbol: text("symbol").notNull(),
+    ipa: text("ipa"),
+    ipaVariants: text("ipa_variants"),
+    syllables: text("syllables"),
+    stress: integer("stress"),
+    phoneticExplanation: text("phonetic_explanation"),
+    tongue: text("tongue"),
+    lips: text("lips"),
+    jaw: text("jaw"),
+    teeth: text("teeth"),
+    airflow: text("airflow"),
+    voicing: text("voicing"),
+    airflowType: text("airflow_type"),
+    learnerMistakes: text("learner_mistakes"),
+    regional: text("regional"),
+    difficulty: integer("difficulty").notNull().default(1),
+    cefr: text("cefr"),
+    verified: integer("verified", { mode: "boolean" }).notNull().default(false),
+    sourceId: text("source_id").references(() => pronunciationSources.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("idx_pron_entries_topic").on(table.topicId),
+    index("idx_pron_entries_symbol").on(table.symbol),
+    index("idx_pron_entries_ipa").on(table.ipa),
+    index("idx_pron_entries_cefr").on(table.cefr),
+  ],
+);
+
+export const pronunciationExamples = sqliteTable(
+  "pronunciation_examples",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => pronunciationEntries.id, { onDelete: "cascade" }),
+    german: text("german").notNull(),
+    english: text("english"),
+    position: integer("position").notNull().default(0),
+    sourceId: text("source_id").references(() => pronunciationSources.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [index("idx_pron_examples_entry").on(table.entryId)],
+);
+
+export const pronunciationAudio = sqliteTable(
+  "pronunciation_audio",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => pronunciationEntries.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    attribution: text("attribution"),
+    sourceId: text("source_id").references(() => pronunciationSources.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [index("idx_pron_audio_entry").on(table.entryId)],
+);
+
+export const pronunciationContrasts = sqliteTable(
+  "pronunciation_contrasts",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => pronunciationEntries.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    targetEntryId: text("target_entry_id").references(
+      () => pronunciationEntries.id,
+      { onDelete: "set null" },
+    ),
+    note: text("note"),
+  },
+  (table) => [index("idx_pron_contrasts_entry").on(table.entryId)],
+);
+
+export const pronunciationRelations = sqliteTable(
+  "pronunciation_relations",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => pronunciationEntries.id, { onDelete: "cascade" }),
+    relationType: text("relation_type").notNull(),
+    targetTopicId: text("target_topic_id").references(() => pronunciationTopics.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [index("idx_pron_relations_entry").on(table.entryId)],
+);
+
+export const pronunciationVocabulary = sqliteTable(
+  "pronunciation_vocabulary",
+  {
+    id: text("id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => pronunciationEntries.id, { onDelete: "cascade" }),
+    dictionaryEntryId: text("dictionary_entry_id")
+      .notNull()
+      .references(() => dictionaryEntries.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    uniqueIndex("ux_pron_vocab").on(table.entryId, table.dictionaryEntryId),
+    index("idx_pron_vocab_dictionary").on(table.dictionaryEntryId),
+  ],
+);
+
+/* ------------------------------------------------ question & answer */
+
+/** One Q&A practice session. */
+export const qaSessions = sqliteTable(
+  "qa_sessions",
+  {
+    id: text("id").primaryKey(),
+    cefrLevel: text("cefr_level").notNull(),
+    status: text("status").notNull().default("in_progress"),
+    position: integer("position").notNull().default(0),
+    questionCount: integer("question_count").notNull().default(0),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("idx_qa_sessions_status").on(table.status, table.startedAt)],
+);
+
+/** One answer and (when available) its structured evaluation. */
+export const qaAttempts = sqliteTable(
+  "qa_attempts",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => qaSessions.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    question: text("question").notNull(),
+    questionRef: text("question_ref").notNull(),
+    topic: text("topic"),
+    referenceJson: text("reference_json"),
+    answer: text("answer").notNull(),
+    status: text("status").notNull().default("submitted"),
+    evaluationJson: text("evaluation_json"),
+    score: real("score"),
+    grammarJson: text("grammar_json"),
+    lessonsJson: text("lessons_json"),
+    cefrLevel: text("cefr_level").notNull(),
+    repeatedMistake: integer("repeated_mistake", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    error: text("error"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    evaluatedAt: integer("evaluated_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("idx_qa_attempts_session").on(table.sessionId, table.position),
+    index("idx_qa_attempts_status").on(table.status),
+    index("idx_qa_attempts_created").on(table.createdAt),
+  ],
+);
+
 /* --------------------------------------------------- audio dictation */
 
 /**
@@ -1097,6 +1304,16 @@ export const schema = {
   writingExercises,
   writingSubmissions,
   dictationAttempts,
+  qaSessions,
+  qaAttempts,
+  pronunciationSources,
+  pronunciationTopics,
+  pronunciationEntries,
+  pronunciationExamples,
+  pronunciationAudio,
+  pronunciationContrasts,
+  pronunciationRelations,
+  pronunciationVocabulary,
   dictionarySources,
   dictionaryEntries,
   dictionarySenses,

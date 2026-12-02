@@ -35,6 +35,7 @@ import {
 import { getEvaluator, getSpeechRecognizer } from "../shared/services";
 import { StoryWorkspace } from "../story/StoryWorkspace";
 import { DictationWorkspace } from "../dictation/DictationWorkspace";
+import { QaWorkspace } from "../qa/QaWorkspace";
 
 interface SectionStats {
   section: string;
@@ -222,6 +223,9 @@ export function WritingListeningPage() {
 
       {/* ------------------------------------- audio dictation (Task 18) */}
       {section === "dictation" ? <DictationWorkspace /> : null}
+
+      {/* -------------------------------- question & answer (Task 19) */}
+      {section === "qa" ? <QaWorkspace /> : null}
 
       {/* ----------------------------------------------------- workspace */}
       <Section
