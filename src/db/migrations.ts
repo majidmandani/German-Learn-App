@@ -924,6 +924,171 @@ export const migrations: Migration[] = [
         ON dictation_attempts(entry_id);
     `,
   },
+  {
+    version: 15,
+    name: "question_answer",
+    sql: `
+      -- A Q&A practice session: the learner's chosen level and lifecycle.
+      CREATE TABLE IF NOT EXISTS qa_sessions (
+        id           TEXT PRIMARY KEY,
+        cefr_level   TEXT NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'in_progress',
+        position     INTEGER NOT NULL DEFAULT 0,
+        question_count INTEGER NOT NULL DEFAULT 0,
+        started_at   INTEGER NOT NULL,
+        finished_at  INTEGER,
+        updated_at   INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_qa_sessions_status
+        ON qa_sessions(status, started_at DESC);
+
+      -- One answer per question. The AI evaluation is stored as structured
+      -- JSON; when evaluation is unavailable the answer is still preserved.
+      CREATE TABLE IF NOT EXISTS qa_attempts (
+        id               TEXT PRIMARY KEY,
+        session_id       TEXT NOT NULL REFERENCES qa_sessions(id) ON DELETE CASCADE,
+        position         INTEGER NOT NULL DEFAULT 0,
+        question         TEXT NOT NULL,
+        question_ref     TEXT NOT NULL,
+        topic            TEXT,
+        reference_json   TEXT,
+        answer           TEXT NOT NULL,
+        status           TEXT NOT NULL DEFAULT 'submitted',
+        evaluation_json  TEXT,
+        score            REAL,
+        grammar_json     TEXT,
+        lessons_json     TEXT,
+        cefr_level       TEXT NOT NULL,
+        repeated_mistake INTEGER NOT NULL DEFAULT 0,
+        error            TEXT,
+        created_at       INTEGER NOT NULL,
+        evaluated_at     INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_qa_attempts_session
+        ON qa_attempts(session_id, position);
+      CREATE INDEX IF NOT EXISTS idx_qa_attempts_status
+        ON qa_attempts(status);
+      CREATE INDEX IF NOT EXISTS idx_qa_attempts_created
+        ON qa_attempts(created_at DESC);
+    `,
+  },
+  {
+    version: 16,
+    name: "pronunciation_training",
+    sql: `
+      CREATE TABLE IF NOT EXISTS pronunciation_sources (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        url          TEXT,
+        license      TEXT NOT NULL,
+        license_url  TEXT,
+        attribution  TEXT NOT NULL,
+        retrieved_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS pronunciation_topics (
+        id          TEXT PRIMARY KEY,
+        category    TEXT NOT NULL,
+        level       TEXT,
+        slug        TEXT NOT NULL UNIQUE,
+        name        TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        difficulty  INTEGER NOT NULL DEFAULT 1,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        source_id   TEXT REFERENCES pronunciation_sources(id) ON DELETE SET NULL,
+        created_at  INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pron_topics_category
+        ON pronunciation_topics(category, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_pron_topics_level
+        ON pronunciation_topics(level);
+
+      CREATE TABLE IF NOT EXISTS pronunciation_entries (
+        id                    TEXT PRIMARY KEY,
+        topic_id              TEXT NOT NULL REFERENCES pronunciation_topics(id) ON DELETE CASCADE,
+        symbol                TEXT NOT NULL,
+        ipa                   TEXT,
+        ipa_variants          TEXT,
+        syllables             TEXT,
+        stress                INTEGER,
+        phonetic_explanation  TEXT,
+        tongue                TEXT,
+        lips                  TEXT,
+        jaw                   TEXT,
+        teeth                 TEXT,
+        airflow               TEXT,
+        voicing               TEXT,
+        airflow_type          TEXT,
+        learner_mistakes      TEXT,
+        regional              TEXT,
+        difficulty            INTEGER NOT NULL DEFAULT 1,
+        cefr                  TEXT,
+        verified              INTEGER NOT NULL DEFAULT 0,
+        source_id             TEXT REFERENCES pronunciation_sources(id) ON DELETE SET NULL,
+        created_at            INTEGER NOT NULL,
+        updated_at            INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pron_entries_topic
+        ON pronunciation_entries(topic_id);
+      CREATE INDEX IF NOT EXISTS idx_pron_entries_symbol
+        ON pronunciation_entries(symbol);
+      CREATE INDEX IF NOT EXISTS idx_pron_entries_ipa
+        ON pronunciation_entries(ipa);
+      CREATE INDEX IF NOT EXISTS idx_pron_entries_cefr
+        ON pronunciation_entries(cefr);
+
+      CREATE TABLE IF NOT EXISTS pronunciation_examples (
+        id         TEXT PRIMARY KEY,
+        entry_id   TEXT NOT NULL REFERENCES pronunciation_entries(id) ON DELETE CASCADE,
+        german     TEXT NOT NULL,
+        english    TEXT,
+        position   INTEGER NOT NULL DEFAULT 0,
+        source_id  TEXT REFERENCES pronunciation_sources(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pron_examples_entry
+        ON pronunciation_examples(entry_id);
+
+      CREATE TABLE IF NOT EXISTS pronunciation_audio (
+        id           TEXT PRIMARY KEY,
+        entry_id     TEXT NOT NULL REFERENCES pronunciation_entries(id) ON DELETE CASCADE,
+        url          TEXT NOT NULL,
+        attribution  TEXT,
+        source_id    TEXT REFERENCES pronunciation_sources(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pron_audio_entry
+        ON pronunciation_audio(entry_id);
+
+      CREATE TABLE IF NOT EXISTS pronunciation_contrasts (
+        id              TEXT PRIMARY KEY,
+        entry_id        TEXT NOT NULL REFERENCES pronunciation_entries(id) ON DELETE CASCADE,
+        label           TEXT NOT NULL,
+        target_entry_id TEXT REFERENCES pronunciation_entries(id) ON DELETE SET NULL,
+        note            TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_pron_contrasts_entry
+        ON pronunciation_contrasts(entry_id);
+
+      CREATE TABLE IF NOT EXISTS pronunciation_relations (
+        id             TEXT PRIMARY KEY,
+        entry_id       TEXT NOT NULL REFERENCES pronunciation_entries(id) ON DELETE CASCADE,
+        relation_type  TEXT NOT NULL,
+        target_topic_id TEXT REFERENCES pronunciation_topics(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pron_relations_entry
+        ON pronunciation_relations(entry_id);
+
+      -- Pronunciation entries ↔ imported dictionary vocabulary.
+      CREATE TABLE IF NOT EXISTS pronunciation_vocabulary (
+        id                 TEXT PRIMARY KEY,
+        entry_id           TEXT NOT NULL REFERENCES pronunciation_entries(id) ON DELETE CASCADE,
+        dictionary_entry_id TEXT NOT NULL REFERENCES dictionary_entries(id) ON DELETE CASCADE
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_pron_vocab
+        ON pronunciation_vocabulary(entry_id, dictionary_entry_id);
+      CREATE INDEX IF NOT EXISTS idx_pron_vocab_dictionary
+        ON pronunciation_vocabulary(dictionary_entry_id);
+    `,
+  },
 ];
 
 export interface MigrationLog {
